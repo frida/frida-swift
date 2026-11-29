@@ -236,6 +236,21 @@ public enum PatternBitKind: UInt32, Codable, CustomStringConvertible {
 }
 
 @frozen
+public enum PatternValueStatus: UInt32, Codable, CustomStringConvertible {
+    case complete = 0
+    case truncated = 1
+    case failed = 2
+
+    public var description: String {
+        switch self {
+        case .complete: return "complete"
+        case .truncated: return "truncated"
+        case .failed: return "failed"
+        }
+    }
+}
+
+@frozen
 public enum PatternVisualizerPresentation: UInt32, Codable, CustomStringConvertible {
     case detached = 0
     case inline = 1
@@ -4916,10 +4931,13 @@ public final class PatternModule: @unchecked Sendable, CustomStringConvertible, 
         return items
     }
 
-    public func decode(typeName: String, data: [UInt8], address: UInt64, inputs: [String: Any]? = nil) async throws -> PatternValue {
+    public func decode(typeName: String, data: [UInt8], address: UInt64, offset: UInt64? = nil, inputs: [String: Any]? = nil) async throws -> PatternValue {
         return try await fridaAsync(PatternValue.self) { op in
             let rawData = Marshal.bytesFromArray(data)
             let options = frida_pattern_decode_options_new()!
+            if let offset = offset {
+                frida_pattern_decode_options_set_offset(options, guint64(offset))
+            }
             if let inputs = inputs {
                 let rawInputs = Marshal.parametersDictFromDictionary(inputs)
                 frida_pattern_decode_options_set_inputs(options, rawInputs)
@@ -4943,16 +4961,49 @@ public final class PatternModule: @unchecked Sendable, CustomStringConvertible, 
         }
     }
 
-    public func callFunction(typeName: String, data: [UInt8], address: UInt64, pattern: UInt, function: String, inputs: [String: Any]? = nil) async throws -> String {
-        return try await fridaAsync(String.self) { op in
+    public func measure(typeName: String, data: [UInt8], address: UInt64, offset: UInt64? = nil, inputs: [String: Any]? = nil) async throws -> PatternValue {
+        return try await fridaAsync(PatternValue.self) { op in
             let rawData = Marshal.bytesFromArray(data)
             let options = frida_pattern_decode_options_new()!
+            if let offset = offset {
+                frida_pattern_decode_options_set_offset(options, guint64(offset))
+            }
             if let inputs = inputs {
                 let rawInputs = Marshal.parametersDictFromDictionary(inputs)
                 frida_pattern_decode_options_set_inputs(options, rawInputs)
                 g_hash_table_unref(rawInputs)
             }
-            frida_pattern_module_call_function(self.handle, typeName, rawData, guint64(address), guint(pattern), function, options, op.cancellable, { sourcePtr, asyncResultPtr, userData in
+            frida_pattern_module_measure(self.handle, typeName, rawData, guint64(address), options, op.cancellable, { sourcePtr, asyncResultPtr, userData in
+                let op = InternalOp<PatternValue>.takeRetained(from: userData!)
+
+                var rawError: UnsafeMutablePointer<GError>? = nil
+                let rawResult = frida_pattern_module_measure_finish(OpaquePointer(sourcePtr), asyncResultPtr, &rawError)
+
+                if let rawError {
+                    op.resumeFailure(Marshal.takeNativeError(rawError))
+                    return
+                }
+
+                op.resumeSuccess(PatternValue(handle: rawResult!))
+            }, op.userData)
+            g_bytes_unref(rawData)
+            g_object_unref(gpointer(options))
+        }
+    }
+
+    public func callFunction(pattern: UInt, function: String, typeName: String, data: [UInt8], address: UInt64, offset: UInt64? = nil, inputs: [String: Any]? = nil) async throws -> String {
+        return try await fridaAsync(String.self) { op in
+            let rawData = Marshal.bytesFromArray(data)
+            let options = frida_pattern_decode_options_new()!
+            if let offset = offset {
+                frida_pattern_decode_options_set_offset(options, guint64(offset))
+            }
+            if let inputs = inputs {
+                let rawInputs = Marshal.parametersDictFromDictionary(inputs)
+                frida_pattern_decode_options_set_inputs(options, rawInputs)
+                g_hash_table_unref(rawInputs)
+            }
+            frida_pattern_module_call_function(self.handle, guint(pattern), function, typeName, rawData, guint64(address), options, op.cancellable, { sourcePtr, asyncResultPtr, userData in
                 let op = InternalOp<String>.takeRetained(from: userData!)
 
                 var rawError: UnsafeMutablePointer<GError>? = nil
@@ -5527,8 +5578,15 @@ public final class PatternValue: @unchecked Sendable, CustomStringConvertible, E
         return items
     }
 
-    public var truncated: Bool {
-        return frida_pattern_value_get_truncated(handle) != 0
+    public var status: PatternValueStatus {
+        return PatternValueStatus(rawValue: numericCast(frida_pattern_value_get_status(handle).rawValue))!
+    }
+
+    public var error: String? {
+        if let raw = frida_pattern_value_get_error(handle) {
+            return String(cString: raw)
+        }
+        return nil
     }
 
     public var section: UInt64 {
@@ -5553,7 +5611,7 @@ public final class PatternValue: @unchecked Sendable, CustomStringConvertible, E
     }
 
     public var description: String {
-        return "Frida.PatternValue(id: \(id), name: \"\(name)\", typeName: \"\(typeName)\", address: \(address), offset: \(offset), size: \(size), hidden: \(hidden), inlined: \(inlined), sealed: \(sealed), bitOffset: \(bitOffset), bits: \(bits), count: \(count), truncated: \(truncated), section: \(section))"
+        return "Frida.PatternValue(id: \(id), name: \"\(name)\", typeName: \"\(typeName)\", address: \(address), offset: \(offset), size: \(size), hidden: \(hidden), inlined: \(inlined), sealed: \(sealed), bitOffset: \(bitOffset), bits: \(bits), count: \(count), status: \(status), section: \(section))"
     }
 
     public static func == (lhs: PatternValue, rhs: PatternValue) -> Bool {
