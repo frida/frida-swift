@@ -405,6 +405,28 @@ final class FridaTests: XCTestCase {
         try await service.stop()
     }
 
+    func testRpcOnUnloadedScriptThrows() async throws {
+        try await withLocalDevice { device in
+            let session = try await device.attach(pid: 0)
+            let script = try await session.createScript(source: """
+                rpc.exports = {
+                    ping() { return "pong"; }
+                };
+                """)
+            try await script.load()
+            try await script.unload()
+
+            do {
+                _ = try await script.exports.ping()
+                XCTFail("Expected the call to throw")
+            } catch Frida.Error.rpcError(let message, _) {
+                XCTAssertEqual(message, "Script destroyed")
+            }
+
+            try await session.detach()
+        }
+    }
+
     private func freePort() -> UInt16 {
         let fd = socket(AF_INET, streamSocket, 0)
         defer { close(fd) }

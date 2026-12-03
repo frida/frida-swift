@@ -107,6 +107,14 @@
                     return
                 }
 
+                guard !self.isDestroyed else {
+                    cont.resume(throwing: Error.rpcError(
+                        message: "Script destroyed",
+                        stackTrace: nil
+                    ))
+                    return
+                }
+
                 let id = self.requestId
                 self.requestId &+= 1
 
