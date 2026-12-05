@@ -13,8 +13,8 @@ if ProcessInfo.processInfo.environment["USE_SYSTEM_FRIDA"] != nil {
 } else {
     fridaCoreTarget = .binaryTarget(
         name: "FridaCore",
-        url: "https://github.com/frida/frida-core/releases/download/17.30.2/FridaCore.xcframework.zip",
-        checksum: "c40cbee42f107f90b4a800f48dde5b85b273eae077575c3aefd7bc80786a48a1"
+        url: "https://github.com/frida/frida-core/releases/download/17.31.0/FridaCore.xcframework.zip",
+        checksum: "72bf0fb24253fffc23c013e39e42c28f9f6ef0e70fb41abf3826add1cd4be31f"
     )
 }
 #else
