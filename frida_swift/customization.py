@@ -112,8 +112,17 @@ def load_customizations() -> Customizations:
             },
         ),
         "Service": ObjectTypeCustomizations(
+            sendable=True,
             methods={"is_closed": MethodCustomizations(as_property=True)},
-            # The message signal marshals a GLib.Variant; deferred to a facade.
+            custom_members="service_members.swift",
+            custom_init=(
+                '        connectSignal(instance: self, handle: handle, '
+                'signal: "message", handler: onMessage)'
+            ),
+            custom_deinit="        eventSource.finish()",
+            # The message signal carries a GLib.Variant with no fixed schema,
+            # so it is surfaced as an Any-valued event by the custom members
+            # above rather than through the typed signal path.
             signals={"message": SignalCustomizations(drop=True)},
         ),
         # Generated classes whose bespoke members (events, message/RPC handlers,

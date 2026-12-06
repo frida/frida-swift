@@ -2986,14 +2986,16 @@ public final class Bus: @unchecked Sendable, CustomStringConvertible, Equatable,
     }
 }
 
-public final class Service: CustomStringConvertible, Equatable, Hashable {
+public final class Service: @unchecked Sendable, CustomStringConvertible, Equatable, Hashable {
     let handle: OpaquePointer
 
     init(handle: OpaquePointer) {
         self.handle = handle
+        connectSignal(instance: self, handle: handle, signal: "message", handler: onMessage)
     }
 
     deinit {
+        eventSource.finish()
         g_object_unref(gpointer(handle))
     }
 
@@ -3061,6 +3063,31 @@ public final class Service: CustomStringConvertible, Equatable, Hashable {
 
     public var description: String {
         return "Frida.Service(isClosed: \(isClosed))"
+    }
+
+    public var events: Events {
+        eventSource.makeStream()
+    }
+
+    public typealias Events = AsyncStream<Event>
+
+    @frozen
+    public enum Event {
+        case message(Any)
+    }
+
+    private let eventSource = AsyncEventSource<Event>()
+
+    private let onMessage: @convention(c) (OpaquePointer, OpaquePointer?, gpointer) -> Void = { _, rawMessage, userData in
+        let connection = Unmanaged<SignalConnection<Service>>.fromOpaque(userData).takeUnretainedValue()
+        guard let service = connection.instance else { return }
+
+        let value: Any = rawMessage != nil ? Marshal.valueFromVariant(rawMessage!) : [String: Any]()
+        service.publish(.message(value))
+    }
+
+    private func publish(_ event: Event) {
+        eventSource.yield(event)
     }
 
     public static func == (lhs: Service, rhs: Service) -> Bool {
